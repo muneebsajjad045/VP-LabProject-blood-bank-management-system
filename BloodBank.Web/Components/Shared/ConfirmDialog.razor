@@ -1,0 +1,24 @@
+<Modal Open="Open" Title="@Title" Small="true" OnClose="Cancel">
+    <div class="modal-body confirm-body">
+        <span class="confirm-icon"><Icon Name="alert" Size="22" /></span>
+        <div>@ChildContent</div>
+    </div>
+    <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" @onclick="Cancel" disabled="@Busy">Cancel</button>
+        <button type="button" class="btn btn-danger" @onclick="OnConfirm" disabled="@Busy">
+            @(Busy ? "Working…" : ConfirmText)
+        </button>
+    </div>
+</Modal>
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public string Title { get; set; } = "Are you sure?";
+    [Parameter] public string ConfirmText { get; set; } = "Delete";
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback OnConfirm { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private Task Cancel() => Busy ? Task.CompletedTask : OnCancel.InvokeAsync();
+}

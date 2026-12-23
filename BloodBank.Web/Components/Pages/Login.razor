@@ -1,0 +1,128 @@
+@page "/login"
+@layout AuthLayout
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Authentication
+@using Microsoft.AspNetCore.Authentication.Cookies
+@inject UserDAL UserDal
+@inject NavigationManager Navigation
+@inject ILogger<Login> Logger
+
+<PageTitle>Sign in · BloodBank</PageTitle>
+
+<div class="auth-card">
+    <div class="auth-card-header">
+        <h1>Welcome back</h1>
+        <p class="muted">Sign in with your username or email to continue.</p>
+    </div>
+
+    @if (errorMessage is not null)
+    {
+        <div class="alert alert-error" role="alert"><Icon Name="alert" /> <span>@errorMessage</span></div>
+    }
+    else if (SignedOut)
+    {
+        <div class="alert alert-success" role="status"><Icon Name="check-circle" /> <span>You've been signed out.</span></div>
+    }
+
+    <EditForm Model="Input" FormName="login" OnValidSubmit="SignInAsync" method="post" novalidate>
+        <DataAnnotationsValidator />
+
+        <div class="field">
+            <label for="username">Username or email</label>
+            <InputText id="username" class="input" @bind-Value="Input.Username" autocomplete="username" autofocus placeholder="e.g. admin" />
+            <ValidationMessage For="() => Input.Username" class="field-error" />
+        </div>
+
+        <div class="field">
+            <label for="password">Password</label>
+            <div class="input-group">
+                <InputText id="password" type="password" class="input" @bind-Value="Input.Password" autocomplete="current-password" placeholder="Your password" />
+                <button type="button" class="input-addon" aria-label="Show password" title="Show or hide password"
+                        onclick="const i = document.getElementById('password'); i.type = i.type === 'password' ? 'text' : 'password'; this.classList.toggle('active');">
+                    <Icon Name="eye" />
+                </button>
+            </div>
+            <ValidationMessage For="() => Input.Password" class="field-error" />
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block btn-lg">Sign in <Icon Name="arrow-right" /></button>
+    </EditForm>
+
+    <div class="demo-accounts">
+        <span class="demo-title">Demo accounts</span>
+        <div><code>admin</code> / <code>admin123</code> <span class="pill pill-info">Admin</span></div>
+        <div><code>staff</code> / <code>staff123</code> <span class="pill pill-neutral">Staff</span></div>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm] private LoginInput Input { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = "ReturnUrl")] private string? ReturnUrl { get; set; }
+
+    [SupplyParameterFromQuery(Name = "signedOut")] private bool SignedOut { get; set; }
+
+    private string? errorMessage;
+
+    protected override void OnInitialized()
+    {
+        Input ??= new();
+
+        if (HttpMethods.IsGet(HttpContext.Request.Method) && HttpContext.User.Identity?.IsAuthenticated == true)
+        {
+            Navigation.NavigateTo(SafeReturnUrl);
+        }
+    }
+
+    private async Task SignInAsync()
+    {
+        User? user;
+        try
+        {
+            user = await UserDal.AuthenticateAsync(Input.Username, Input.Password);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Login failed because the database could not be reached");
+            errorMessage = "We couldn't reach the database. Make sure SQL Server LocalDB is running, then try again.";
+            return;
+        }
+
+        if (user is null)
+        {
+            errorMessage = "That username or password isn't right. Please try again.";
+            Input.Password = string.Empty;
+            return;
+        }
+
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, user.UserId.ToString()),
+            new(ClaimTypes.Name, user.FullName),
+            new("username", user.Username),
+            new(ClaimTypes.Email, user.Email),
+            new(ClaimTypes.Role, user.UserType)
+        };
+
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
+        await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
+
+        Navigation.NavigateTo(SafeReturnUrl);
+    }
+
+    private string SafeReturnUrl =>
+        !string.IsNullOrEmpty(ReturnUrl) && ReturnUrl.StartsWith('/') && !ReturnUrl.StartsWith("//") && !ReturnUrl.StartsWith("/\\")
+            ? ReturnUrl
+            : "/";
+
+    private sealed class LoginInput
+    {
+        [Required(ErrorMessage = "Enter your username or email.")]
+        public string Username { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Enter your password.")]
+        public string Password { get; set; } = string.Empty;
+    }
+}

@@ -1,0 +1,34 @@
+@if (Open)
+{
+    <div class="modal-backdrop" @onkeydown="HandleKeyDown">
+        <div class="modal @(Small ? "modal-sm" : "")" role="dialog" aria-modal="true" aria-labelledby="@titleId">
+            <div class="modal-header">
+                <div>
+                    <h2 id="@titleId">@Title</h2>
+                    @if (!string.IsNullOrEmpty(Subtitle))
+                    {
+                        <p class="muted">@Subtitle</p>
+                    }
+                </div>
+                <button type="button" class="icon-btn" aria-label="Close" @onclick="OnClose">
+                    <Icon Name="x" />
+                </button>
+            </div>
+            @ChildContent
+        </div>
+    </div>
+}
+
+@code {
+    private readonly string titleId = $"modal-{Guid.NewGuid():N}";
+
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public string Title { get; set; } = string.Empty;
+    [Parameter] public string? Subtitle { get; set; }
+    [Parameter] public bool Small { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private Task HandleKeyDown(KeyboardEventArgs e) =>
+        e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+}

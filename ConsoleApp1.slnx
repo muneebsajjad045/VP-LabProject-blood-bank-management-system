@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="BloodBank.Web/BloodBank.Web.csproj" />
+  <Project Path="ConsoleApp1/ConsoleApp1.csproj" />
+</Solution>

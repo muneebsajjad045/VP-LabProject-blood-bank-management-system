@@ -1,0 +1,422 @@
+@page "/users"
+@attribute [Authorize(Roles = "Admin")]
+@rendermode InteractiveServer
+@inject UserDAL UserDal
+@inject ILogger<Users> Logger
+
+<PageTitle>Users · BloodBank</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1>Users</h1>
+        <p class="muted">People who can sign in to the system. Administrators can also manage users.</p>
+    </div>
+    <div class="page-actions">
+        <button type="button" class="btn btn-primary" @onclick="OpenCreate"><Icon Name="plus" /> Add user</button>
+    </div>
+</div>
+
+<div class="card card-flush">
+    <div class="toolbar">
+        <div class="search">
+            <Icon Name="search" />
+            <input type="search" class="input" placeholder="Search by name, username, email or phone…" aria-label="Search users"
+                   @bind="search" @bind:event="oninput" />
+        </div>
+        <select class="input select" aria-label="Filter by role" @bind="roleFilter">
+            <option value="">All roles</option>
+            @foreach (var role in User.Roles)
+            {
+                <option value="@role">@role</option>
+            }
+        </select>
+    </div>
+
+    @{
+        var filtered = ApplyFilters();
+    }
+
+    @if (!loaded)
+    {
+        <div class="loading-rows">
+            @for (int i = 0; i < 3; i++)
+            {
+                <div class="skeleton"></div>
+            }
+        </div>
+    }
+    else if (loadError)
+    {
+        <div class="empty-state">
+            <span class="empty-icon empty-icon-error"><Icon Name="alert" Size="22" /></span>
+            <h3>We couldn't load the users</h3>
+            <p class="muted">Check that SQL Server LocalDB is running, then try again.</p>
+            <button type="button" class="btn btn-secondary" @onclick="LoadAsync"><Icon Name="refresh" /> Try again</button>
+        </div>
+    }
+    else if (filtered.Count == 0)
+    {
+        <div class="empty-state">
+            <span class="empty-icon"><Icon Name="inbox" Size="22" /></span>
+            <h3>No users match your search</h3>
+            <button type="button" class="btn btn-secondary" @onclick="() => { search = string.Empty; roleFilter = string.Empty; }">Clear filters</button>
+        </div>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Username</th>
+                        <th>Role</th>
+                        <th class="hide-md">Contact</th>
+                        <th class="hide-sm">Member since</th>
+                        <th class="col-actions"><span class="sr-only">Actions</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var user in filtered)
+                    {
+                        bool isSelf = user.UserId == currentUserId;
+                        <tr class="row-clickable" @key="user.UserId" @onclick="() => OpenEdit(user)">
+                            <td>
+                                <div class="person">
+                                    <span class="avatar avatar-sm @(user.IsAdmin ? "avatar-admin" : "")">@Format.Initials(user.FullName)</span>
+                                    <div>
+                                        <div class="person-name">
+                                            @user.FullName
+                                            @if (isSelf)
+                                            {
+                                                <span class="pill pill-neutral">You</span>
+                                            }
+                                        </div>
+                                        <div class="person-sub">@user.Email</div>
+                                    </div>
+                                </div>
+                            </td>
+                            <td><code>@user.Username</code></td>
+                            <td>
+                                <span class="pill @(user.IsAdmin ? "pill-info" : "pill-neutral")">@user.UserType</span>
+                            </td>
+                            <td class="hide-md nowrap">@(user.Contact ?? "—")</td>
+                            <td class="hide-sm nowrap">@user.AddedDate.ToString("d MMM yyyy")</td>
+                            <td class="col-actions" @onclick:stopPropagation="true">
+                                <button type="button" class="icon-btn" title="Edit user" aria-label="Edit @user.FullName" @onclick="() => OpenEdit(user)">
+                                    <Icon Name="edit" Size="16" />
+                                </button>
+                                <button type="button" class="icon-btn icon-btn-danger" aria-label="Delete @user.FullName"
+                                        title="@(DeleteBlockedReason(user) ?? "Delete user")" disabled="@(DeleteBlockedReason(user) is not null)"
+                                        @onclick="() => pendingDelete = user">
+                                    <Icon Name="trash" Size="16" />
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="table-footer">
+            <span class="muted">@filtered.Count of @users.Count user@(users.Count == 1 ? "" : "s")</span>
+        </div>
+    }
+</div>
+
+<Modal Open="editorOpen" OnClose="CloseEditor"
+       Title="@(editing is null ? "Add a new user" : "Edit user")"
+       Subtitle="@(editing is null ? "They'll sign in with the username and password you set here." : $"User #{editing.UserId} · member since {editing.AddedDate:d MMM yyyy}")">
+    <EditForm EditContext="editContext" OnValidSubmit="SaveAsync">
+        <DataAnnotationsValidator />
+        <div class="modal-body">
+            @if (formError is not null)
+            {
+                <div class="alert alert-error" role="alert"><Icon Name="alert" /> <span>@formError</span></div>
+            }
+
+            <div class="form-grid">
+                <div class="field span-2">
+                    <label for="u-name">Full name <span class="req">*</span></label>
+                    <InputText id="u-name" class="input" @bind-Value="input.FullName" @ref="firstField" autocomplete="off" />
+                    <ValidationMessage For="() => input.FullName" class="field-error" />
+                </div>
+
+                <div class="field">
+                    <label for="u-username">Username <span class="req">*</span></label>
+                    <InputText id="u-username" class="input" @bind-Value="input.Username" autocomplete="off" />
+                    <ValidationMessage For="() => input.Username" class="field-error" />
+                </div>
+                <div class="field">
+                    <label for="u-email">Email <span class="req">*</span></label>
+                    <InputText id="u-email" type="email" class="input" @bind-Value="input.Email" autocomplete="off" />
+                    <ValidationMessage For="() => input.Email" class="field-error" />
+                </div>
+
+                <div class="field span-2">
+                    <label for="u-password">
+                        @(editing is null ? "Password" : "New password") @if (editing is null) { <span class="req">*</span> }
+                    </label>
+                    <InputText id="u-password" type="password" class="input" @bind-Value="input.Password" autocomplete="new-password"
+                               placeholder="@(editing is null ? "At least 6 characters" : "Leave blank to keep the current password")" />
+                    <ValidationMessage For="() => input.Password" class="field-error" />
+                </div>
+
+                <div class="field">
+                    <span class="label">Role <span class="req">*</span></span>
+                    <div class="segmented" role="radiogroup" aria-label="Role">
+                        @foreach (var role in User.Roles)
+                        {
+                            <button type="button" role="radio" aria-checked="@(input.UserType == role ? "true" : "false")"
+                                    class="seg @(input.UserType == role ? "active" : "")" disabled="@EditingSelf"
+                                    @onclick="() => input.UserType = role">@role</button>
+                        }
+                    </div>
+                    <p class="hint">
+                        @(EditingSelf ? "You can't change your own role." : "Admins can also manage users.")
+                    </p>
+                </div>
+                <div class="field">
+                    <label for="u-contact">Contact number</label>
+                    <InputText id="u-contact" type="tel" class="input" @bind-Value="input.Contact" placeholder="Optional" autocomplete="off" />
+                    <ValidationMessage For="() => input.Contact" class="field-error" />
+                </div>
+
+                <div class="field span-2">
+                    <label for="u-address">Address</label>
+                    <InputTextArea id="u-address" class="input" rows="2" @bind-Value="input.Address" placeholder="Optional" />
+                    <ValidationMessage For="() => input.Address" class="field-error" />
+                </div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" @onclick="CloseEditor" disabled="@saving">Cancel</button>
+            <button type="submit" class="btn btn-primary" disabled="@saving">
+                @(saving ? "Saving…" : editing is null ? "Add user" : "Save changes")
+            </button>
+        </div>
+    </EditForm>
+</Modal>
+
+<ConfirmDialog Open="pendingDelete is not null" Title="Delete this user?" ConfirmText="Delete user" Busy="deleting"
+               OnConfirm="DeleteAsync" OnCancel="() => pendingDelete = null">
+    <p>
+        <strong>@pendingDelete?.FullName</strong> (<code>@pendingDelete?.Username</code>) will no longer be able to sign in.
+        Donors they registered are kept. This can't be undone.
+    </p>
+</ConfirmDialog>
+
+<Toaster @ref="toaster" />
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private List<User> users = [];
+    private bool loaded;
+    private bool loadError;
+    private int currentUserId;
+
+    private string search = string.Empty;
+    private string roleFilter = string.Empty;
+
+    private bool editorOpen;
+    private bool focusPending;
+    private User? editing;
+    private UserInput input = new();
+    private EditContext editContext = new(new UserInput());
+    private ValidationMessageStore messageStore = default!;
+    private InputText? firstField;
+    private bool saving;
+    private string? formError;
+
+    private User? pendingDelete;
+    private bool deleting;
+
+    private Toaster toaster = default!;
+
+    private bool EditingSelf => editing is not null && editing.UserId == currentUserId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var principal = (await AuthState).User;
+        int.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out currentUserId);
+        ResetEditContext(new UserInput());
+        await LoadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusPending && firstField?.Element is { } element)
+        {
+            focusPending = false;
+            await element.FocusAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            users = await UserDal.GetAllAsync();
+            loadError = false;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load users");
+            loadError = true;
+        }
+        finally
+        {
+            loaded = true;
+        }
+    }
+
+    private List<User> ApplyFilters()
+    {
+        IEnumerable<User> query = users;
+        if (!string.IsNullOrEmpty(roleFilter))
+        {
+            query = query.Where(u => u.UserType.Equals(roleFilter, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var term = search.Trim();
+        if (term.Length > 0)
+        {
+            query = query.Where(u =>
+                u.FullName.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || u.Username.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || u.Email.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || (u.Contact?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false));
+        }
+        return query.ToList();
+    }
+
+    private string? DeleteBlockedReason(User user)
+    {
+        if (user.UserId == currentUserId) return "You can't delete your own account";
+        if (user.IsAdmin && users.Count(u => u.IsAdmin) <= 1) return "The last administrator can't be deleted";
+        return null;
+    }
+
+    private void ResetEditContext(UserInput model)
+    {
+        input = model;
+        editContext = new EditContext(input);
+        messageStore = new ValidationMessageStore(editContext);
+        editContext.OnValidationRequested += (_, _) => messageStore.Clear();
+        editContext.OnFieldChanged += (_, e) => messageStore.Clear(e.FieldIdentifier);
+    }
+
+    private void OpenCreate()
+    {
+        editing = null;
+        ResetEditContext(new UserInput());
+        OpenEditor();
+    }
+
+    private void OpenEdit(User user)
+    {
+        editing = user;
+        ResetEditContext(UserInput.From(user));
+        OpenEditor();
+    }
+
+    private void OpenEditor()
+    {
+        formError = null;
+        editorOpen = true;
+        focusPending = true;
+    }
+
+    private void CloseEditor()
+    {
+        if (!saving)
+        {
+            editorOpen = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        saving = true;
+        formError = null;
+        try
+        {
+            int userId = editing?.UserId ?? 0;
+
+            // Uniqueness checks shown next to the fields they belong to.
+            bool hasConflict = false;
+            if (await UserDal.UsernameExistsAsync(input.Username, userId))
+            {
+                messageStore.Add(() => input.Username, "That username is already taken.");
+                hasConflict = true;
+            }
+            if (await UserDal.EmailExistsAsync(input.Email, userId))
+            {
+                messageStore.Add(() => input.Email, "Another user already has this email.");
+                hasConflict = true;
+            }
+            if (hasConflict)
+            {
+                editContext.NotifyValidationStateChanged();
+                return;
+            }
+
+            var user = input.ToUser(userId);
+            if (editing is null)
+            {
+                await UserDal.InsertAsync(user);
+                toaster.Success($"{user.FullName} can now sign in as {user.UserType.ToLowerInvariant()}.");
+            }
+            else
+            {
+                if (EditingSelf)
+                {
+                    user.UserType = editing.UserType; // you can't change your own role
+                }
+                if (!await UserDal.UpdateAsync(user, updatePassword: input.Password is not null))
+                {
+                    formError = "This user no longer exists. They may have been deleted by someone else.";
+                    return;
+                }
+                toaster.Success(EditingSelf
+                    ? "Your profile has been updated. Name changes show after you sign in again."
+                    : $"{user.FullName}'s account has been updated.");
+            }
+
+            editorOpen = false;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save user");
+            formError = "We couldn't save this user. Please check the database connection and try again.";
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (pendingDelete is null) return;
+
+        deleting = true;
+        try
+        {
+            await UserDal.DeleteAsync(pendingDelete.UserId);
+            toaster.Success($"{pendingDelete.FullName}'s account has been deleted.");
+            pendingDelete = null;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to delete user");
+            toaster.Error("We couldn't delete this user. Please try again.");
+        }
+        finally
+        {
+            deleting = false;
+        }
+    }
+}

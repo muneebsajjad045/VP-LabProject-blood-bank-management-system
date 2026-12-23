@@ -1,0 +1,28 @@
+@inject NavigationManager Navigation
+
+@if (isSignedIn)
+{
+    <div class="empty-state">
+        <span class="empty-icon"><Icon Name="lock" Size="22" /></span>
+        <h1>You don't have access to this page</h1>
+        <p class="muted">Ask an administrator if you need access.</p>
+        <a class="btn btn-secondary" href="">Back to dashboard</a>
+    </div>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private bool isSignedIn;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthState;
+        isSignedIn = state.User.Identity?.IsAuthenticated == true;
+        if (!isSignedIn)
+        {
+            var returnUrl = "/" + Navigation.ToBaseRelativePath(Navigation.Uri);
+            Navigation.NavigateTo($"login?ReturnUrl={Uri.EscapeDataString(returnUrl)}", forceLoad: true);
+        }
+    }
+}

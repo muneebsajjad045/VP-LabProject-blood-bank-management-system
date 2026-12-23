@@ -1,0 +1,141 @@
+@page "/"
+@attribute [Authorize]
+@inject DonorDAL DonorDal
+@inject UserDAL UserDal
+@inject ILogger<Dashboard> Logger
+
+<PageTitle>Dashboard · BloodBank</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1>@Greeting, @Format.FirstName(userName)</h1>
+        <p class="muted">@DateTime.Now.ToString("dddd, d MMMM yyyy") · Here's how the donor registry looks today.</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-secondary" href="" title="Reload the latest figures"><Icon Name="refresh" /> Refresh</a>
+        <a class="btn btn-primary" href="donors?new=true"><Icon Name="plus" /> Register donor</a>
+    </div>
+</div>
+
+@if (loadError)
+{
+    <div class="alert alert-error" role="alert">
+        <Icon Name="alert" />
+        <span>We couldn't load the dashboard. Check that SQL Server LocalDB is running, then refresh.</span>
+    </div>
+}
+else
+{
+    <section class="stat-grid">
+        <StatCard Label="Registered donors" Value="@donors.Count.ToString("N0")" Hint="@($"{donors.Count(d => d.AddedDate >= DateTime.Today.AddDays(-30))} added in the last 30 days")" IconName="droplet" Tone="red" />
+        <StatCard Label="Ready to donate" Value="@eligibleCount.ToString("N0")" Hint="@($"{EligiblePercent}% of donors are eligible now")" IconName="heart" Tone="green" />
+        <StatCard Label="Donated recently" Value="@recentDonations.ToString("N0")" Hint="Gave blood in the last 30 days" IconName="clock" Tone="amber" />
+        <StatCard Label="System users" Value="@userCount.ToString("N0")" Hint="Staff and administrators" IconName="shield" Tone="blue" />
+    </section>
+
+    <div class="dash-grid">
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <h2>Donors by blood group</h2>
+                    <p class="muted">Select a group to see its donors.</p>
+                </div>
+            </div>
+            <div class="bg-grid">
+                @foreach (var group in BloodGroups.All)
+                {
+                    var inGroup = donors.Where(d => d.BloodGroup == group).ToList();
+                    var eligible = inGroup.Count(d => d.IsEligible);
+                    <a class="bg-tile @(inGroup.Count == 0 ? "bg-tile-empty" : "")" href="@($"donors?group={Uri.EscapeDataString(group)}")">
+                        <div class="bg-tile-top">
+                            <BloodBadge Group="@group" />
+                            @if (inGroup.Count == 0)
+                            {
+                                <span class="pill pill-warning">None</span>
+                            }
+                        </div>
+                        <div class="bg-tile-count">@inGroup.Count <span>donor@(inGroup.Count == 1 ? "" : "s")</span></div>
+                        <div class="bar" aria-hidden="true"><span style="width: @(BarWidth(inGroup.Count))%"></span></div>
+                        <div class="bg-tile-note">@eligible eligible now</div>
+                    </a>
+                }
+            </div>
+        </section>
+
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <h2>Recently registered</h2>
+                    <p class="muted">The newest donors in the registry.</p>
+                </div>
+                <a class="link" href="donors">View all</a>
+            </div>
+            @if (donors.Count == 0)
+            {
+                <div class="empty-state empty-state-sm">
+                    <p class="muted">No donors registered yet.</p>
+                    <a class="btn btn-primary btn-sm" href="donors?new=true"><Icon Name="plus" /> Register the first donor</a>
+                </div>
+            }
+            else
+            {
+                <ul class="recent-list">
+                    @foreach (var d in donors.OrderByDescending(d => d.AddedDate).ThenByDescending(d => d.DonorId).Take(6))
+                    {
+                        <li>
+                            <span class="avatar avatar-sm">@Format.Initials(d.FullName)</span>
+                            <div class="recent-text">
+                                <strong>@d.FullName</strong>
+                                <span>Added @Format.DaysAgo(d.AddedDate)@(d.AddedByName is null ? "" : $" by {d.AddedByName}")</span>
+                            </div>
+                            <BloodBadge Group="@d.BloodGroup" />
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
+    </div>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private List<Donor> donors = [];
+    private int userCount;
+    private int eligibleCount;
+    private int recentDonations;
+    private string? userName;
+    private bool loadError;
+
+    private string Greeting => DateTime.Now.Hour switch
+    {
+        < 12 => "Good morning",
+        < 17 => "Good afternoon",
+        _ => "Good evening"
+    };
+
+    private int EligiblePercent => donors.Count == 0 ? 0 : (int)Math.Round(100.0 * eligibleCount / donors.Count);
+
+    protected override async Task OnInitializedAsync()
+    {
+        userName = (await AuthState).User.Identity?.Name;
+        try
+        {
+            donors = await DonorDal.GetAllAsync();
+            userCount = await UserDal.GetTotalUsersCountAsync();
+            eligibleCount = donors.Count(d => d.IsEligible);
+            recentDonations = donors.Count(d => d.LastDonationDate >= DateTime.Today.AddDays(-30));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load dashboard data");
+            loadError = true;
+        }
+    }
+
+    private int BarWidth(int count)
+    {
+        int max = donors.Count == 0 ? 0 : BloodGroups.All.Max(g => donors.Count(d => d.BloodGroup == g));
+        return max == 0 || count == 0 ? 0 : Math.Max(4, (int)Math.Round(100.0 * count / max));
+    }
+}

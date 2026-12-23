@@ -1,0 +1,25 @@
+@page "/Error"
+@using System.Diagnostics
+
+<PageTitle>Error · BloodBank</PageTitle>
+
+<div class="empty-state empty-state-page">
+    <span class="empty-icon empty-icon-error"><Icon Name="alert" Size="22" /></span>
+    <h1>Something went wrong</h1>
+    <p class="muted">An error occurred while processing your request. Please try again.</p>
+    @if (!string.IsNullOrEmpty(RequestId))
+    {
+        <p class="muted">Request ID: <code>@RequestId</code></p>
+    }
+    <a class="btn btn-secondary" href="">Back to dashboard</a>
+</div>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId { get; set; }
+
+    protected override void OnInitialized() =>
+        RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

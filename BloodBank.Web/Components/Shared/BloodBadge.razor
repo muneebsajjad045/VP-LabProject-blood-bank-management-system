@@ -1,0 +1,5 @@
+<span class="blood-badge @(Group.EndsWith('-') ? "blood-badge-neg" : "")" title="Blood group @Group">@Group</span>
+
+@code {
+    [Parameter, EditorRequired] public string Group { get; set; } = string.Empty;
+}

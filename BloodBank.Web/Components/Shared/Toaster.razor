@@ -1,0 +1,53 @@
+@implements IDisposable
+
+<div class="toaster" role="status" aria-live="polite">
+    @foreach (var toast in toasts)
+    {
+        <div class="toast @(toast.IsError ? "toast-error" : "toast-success")" @key="toast">
+            <Icon Name="@(toast.IsError ? "alert" : "check-circle")" />
+            <span>@toast.Message</span>
+            <button type="button" class="toast-close" aria-label="Dismiss" @onclick="() => Remove(toast)">
+                <Icon Name="x" Size="14" />
+            </button>
+        </div>
+    }
+</div>
+
+@code {
+    private readonly List<ToastItem> toasts = [];
+    private readonly CancellationTokenSource cts = new();
+
+    public void Success(string message) => Show(message, isError: false);
+    public void Error(string message) => Show(message, isError: true);
+
+    private void Show(string message, bool isError)
+    {
+        var toast = new ToastItem(message, isError);
+        toasts.Add(toast);
+        StateHasChanged();
+        _ = DismissLaterAsync(toast, isError ? 7000 : 4000);
+    }
+
+    private async Task DismissLaterAsync(ToastItem toast, int delayMs)
+    {
+        try
+        {
+            await Task.Delay(delayMs, cts.Token);
+            if (toasts.Remove(toast))
+            {
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (TaskCanceledException) { }
+    }
+
+    private void Remove(ToastItem toast) => toasts.Remove(toast);
+
+    public void Dispose()
+    {
+        cts.Cancel();
+        cts.Dispose();
+    }
+
+    private sealed record ToastItem(string Message, bool IsError);
+}
